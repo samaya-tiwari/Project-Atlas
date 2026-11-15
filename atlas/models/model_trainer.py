@@ -3,8 +3,31 @@ import pandas as pd
 
 from sklearn.model_selection import train_test_split
 
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.svm import SVC, SVR
+
 class ModelTrainer:
     """Prepares datasets and trains ML models"""
+
+    CLASSIFICATION_MODELS = {
+        "logistic_regression": LogisticRegression,
+        "decision_tree": DecisionTreeClassifier,
+        "random_forest": RandomForestClassifier,
+        "knn": KNeighborsClassifier,
+        "svc": SVC
+    }
+
+    REGRESSION_MODELS = {
+        "linear_regression": LinearRegression,
+        "decision_tree_regressor": DecisionTreeRegressor,
+        "random_forest_regressor": RandomForestRegressor,
+        "knn_regressor": KNeighborsRegressor,
+        "svr": SVR
+    }
+
     def __init__(self, dataset, target=None, task_type=None):
         if not isinstance(dataset, pd.DataFrame):
             raise TypeError("Dataset must be a pandas DataFrame.")
@@ -240,3 +263,51 @@ class ModelTrainer:
 
         self.task_type = task_type
         return self.task_type
+
+    def initialize_model(self, model_name, parameters=None):
+        """Initializes a supported model using optional parameters."""
+
+        if not isinstance(model_name, str):
+            raise TypeError(
+                "model_name must be a string"
+            )
+
+        if parameters is None:
+            parameters = {}
+
+        if not isinstance(parameters, dict):
+            raise TypeError(
+                "parameters must be provided as a dictionary."
+            )
+
+        if self.task_type is None:
+            raise ValueError(
+                "Task type has not been selected."
+            )
+
+        if self.task_type == "classification":
+            model_locked = self.CLASSIFICATION_MODELS
+
+        elif self.task_type == "regression":
+            model_locked = self.REGRESSION_MODELS
+
+        else:
+            raise ValueError(
+                f"Unsupported task type '{self.task_type}'."
+            )
+
+        if model_name not in model_locked:
+            raise ValueError(
+                f"Model '{model_name}' is not supported for {self.task_type}'."
+            )
+
+        model_class = model_locked[model_name]
+
+        try:
+            model = model_class(**parameters)
+        except TypeError as error:
+            raise ValueError(
+                f"Invalid parameters for model '{model_name}': {error}"
+            ) from error
+
+        return model
