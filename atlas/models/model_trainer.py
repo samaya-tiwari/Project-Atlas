@@ -5,7 +5,7 @@ from sklearn.model_selection import train_test_split
 
 class ModelTrainer:
     """Prepares datasets and trains ML models"""
-    def __init__(self, dataset, target=None):
+    def __init__(self, dataset, target=None, task_type=None):
         if not isinstance(dataset, pd.DataFrame):
             raise TypeError("Dataset must be a pandas DataFrame.")
 
@@ -14,6 +14,7 @@ class ModelTrainer:
 
         self.dataset = dataset.copy()
         self.target = None
+        self.task_type = None
 
         self.X = None
         self.y = None
@@ -25,6 +26,9 @@ class ModelTrainer:
         self.y_train = None
         self.X_test = None
         self.y_test = None
+
+        if task_type is not None:
+            self.set_task_type(task_type)
 
         if target is not None:
             self.set_target(target)
@@ -155,7 +159,7 @@ class ModelTrainer:
 
         return self.X, self.y
 
-    def split_data(self, test_size = 0.20, random_state=42, stratify=False):
+    def split_data(self, test_size = 0.20, random_state=42, stratify=None):
         """Splits the prepared features and target into training and testing sets."""
 
         if self.X is None or self.y is None:
@@ -169,9 +173,35 @@ class ModelTrainer:
                 "test_size must be between 0 and 1."
             )
 
+        if self.task_type is None:
+            raise ValueError(
+                "Task type has not been selected."
+            )
+
+        # Automatic Stratification
+        if stratify is None:
+            use_stratification = (
+                self.task_type == "classification"
+            )
+        else:
+            use_stratification = stratify
+
         stratify_data = None
 
-        if stratify:
+        if use_stratification:
+
+            if self.task_type != "classification":
+                raise ValueError(
+                    "Stratification should only be used for classification tasks."
+                )
+
+            class_counts = self.y.value_counts()
+
+            if class_counts.min() < 2:
+                raise ValueError(
+                    "Each class must contain at least tow samples for stratified splitting."
+                )
+
             stratify_data = self.y
 
         (
@@ -192,5 +222,21 @@ class ModelTrainer:
             "testing_rows": len(self.X_test),
             "test_size": test_size,
             "random_state": random_state,
-            "stratified": stratify
+            "stratified": use_stratification
         }
+
+    def set_task_type(self, task_type):
+        """Validates and stores the ML task type."""
+
+        valid_task_types = {
+            "classification",
+            "regression"
+        }
+
+        if task_type not in valid_task_types:
+            raise ValueError(
+                "task_type must be either 'classification' or 'regression'."
+            )
+
+        self.task_type = task_type
+        return self.task_type
