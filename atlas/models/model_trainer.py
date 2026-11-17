@@ -9,6 +9,9 @@ from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.svm import SVC, SVR
 
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
 class ModelTrainer:
     """Prepares datasets and trains ML models"""
 
@@ -26,6 +29,20 @@ class ModelTrainer:
         "random_forest_regressor": RandomForestRegressor,
         "knn_regressor": KNeighborsRegressor,
         "svr": SVR
+    }
+
+    SCALE_SENSITIVE_MODELS = {
+        "logistic_regression",
+        "knn",
+        "svc",
+        "knn_regressor",
+        "svr"
+    }
+
+    DEFAULT_MODEL_PARAMETERS = {
+        "logistic_regression": {
+            "max_iter": 1000
+        }
     }
 
     def __init__(self, dataset, target=None, task_type=None):
@@ -49,6 +66,9 @@ class ModelTrainer:
         self.y_train = None
         self.X_test = None
         self.y_test = None
+
+        self.trained_models = {}
+        self.model_metadata = {}
 
         if task_type is not None:
             self.set_task_type(task_type)
@@ -303,11 +323,59 @@ class ModelTrainer:
 
         model_class = model_locked[model_name]
 
+        model_parameters = self.DEFAULT_MODEL_PARAMETERS.get(model_name, {}).copy()
+
+        if parameters is not None:
+            parameters.update(parameters)
+
+        model = model_class(**parameters)
+
         try:
             model = model_class(**parameters)
         except TypeError as error:
             raise ValueError(
                 f"Invalid parameters for model '{model_name}': {error}"
             ) from error
+
+        # Adding scaling automatically when the model needs it.
+        if model_name in self.SCALE_SENSITIVE_MODELS:
+            model = Pipeline([
+                ("scaler", StandardScaler()),
+                ("model", model)
+            ])
+
+        return model
+
+    def train_model(self, model_name, parameters=None):
+        """Initialized, trains, and stores one ML model."""
+
+        if self.X_train is None or self.y_train is None:
+            raise ValueError(
+                "Training data has not been split yet. Call split_data() before training model."
+            )
+
+        # Create the model using the registry (model_locked)
+        model = self.initialize_model(model_name, parameters=parameters)
+
+        try:
+            model.fit(self.X_train, self.y_train)
+
+        except Exception as error:
+            raise RuntimeError(
+                f"Training failed for model '{model_name}': {error}"
+            ) from error
+
+        # Store trained model
+        self.trained_models[model_name] = model
+
+        # Store useful metadata
+        self.model_metadata[model_name] = {
+            "model_name": model_name,
+            "task_type": self.task_type,
+            "target": self.target,
+            "features": self.feature_names.copy(),
+            "parameters": model.get_params(),
+            "training_rows": len(self.X_train)
+        }
 
         return model
