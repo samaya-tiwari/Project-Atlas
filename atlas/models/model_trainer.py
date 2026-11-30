@@ -10,7 +10,10 @@ from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.svm import SVC, SVR
 
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
 
 class ModelTrainer:
     """Prepares datasets and trains ML models"""
@@ -155,34 +158,6 @@ class ModelTrainer:
                 "Target still contains some missing values after preparation."
             )
 
-        # Preprocessing should already have handled missing feature values
-        missing_features = X.columns[
-            X.isna().any()
-        ].tolist()
-
-        if missing_features:
-            raise ValueError(
-                "Input feautres still contian missing values: "
-                f"{missing_features}. "
-                "Run preprocessing before model training."
-            )
-
-        # Majority of sklearn models require numeric/boolean features
-        unsupported_features = []
-
-        for column in X.columns:
-            columns_data = X[column]
-
-            if not (pd.api.types.is_bool_dtype(columns_data) or pd.api.types.is_numeric_dtype(columns_data)):
-                unsupported_features.append(column)
-
-        if unsupported_features:
-            raise ValueError(
-                "Input features contain non-numeric columns: "
-                f"{unsupported_features}. "
-                "Encode categorical features before model training."
-            )
-
         # Detect infinity values because many sklearn models reject them
         numeric_data = X.select_dtypes(
             include=["number"]
@@ -268,6 +243,100 @@ class ModelTrainer:
             "stratified": use_stratification
         }
 
+    def build_preprocessor(self, model_name):
+        """Builds preprocessing for numeric and categorical features."""
+
+        if self.X_train is None:
+            raise ValueError(
+                "Training data has not been split yet. Call split_data() before building the preprocessor."
+            )
+
+        numeric_features = self.X_train.select_dtypes(include=["number"]).columns.tolist()
+
+        categorical_features = self.X_train.select_dtypes(
+            include=["object", "category", "bool", "string"]
+        ).columns.tolist()
+
+        handled_features = (numeric_features + categorical_features)
+
+        unsupported_features = [
+            column
+            for column in self.X_train.columns
+            if column not in handled_features
+        ]
+
+        if unsupported_features:
+            raise ValueError(
+                "Unsupported feature types found in columns: "
+                f"{unsupported_features}"
+            )
+
+        # numeric preprocessing
+        numeric_steps = [
+            (
+                "imputer",
+                SimpleImputer(strategy="median")
+            )
+        ]
+
+        if model_name in self.SCALE_SENSITIVE_MODELS:
+            numeric_steps.append(
+                (
+                    "scaler",
+                    StandardScaler()
+                )
+            )
+
+        numeric_pipeline = Pipeline(steps=numeric_steps)
+
+        # categorical preprocessing
+        categorical_pipeline = Pipeline(
+            steps=[
+            (
+                "imputer",
+                SimpleImputer(
+                    strategy="most_frequent"
+                )
+            ),
+            (
+                "onehot",
+                OneHotEncoder(
+                    handle_unknown="ignore"
+                )
+            )
+            ]
+        )
+
+        transformers = []
+
+        if numeric_features:
+            transformers.append(
+                (
+                    "numeric",
+                    numeric_pipeline,
+                    numeric_features
+                )
+            )
+
+        if categorical_features:
+            transformers.append(
+                (
+                    "categorical",
+                    categorical_pipeline,
+                    categorical_features
+                )
+            )
+
+        if not transformers:
+            raise ValueError(
+                "No supported features are available for preprocessing."
+            )
+
+        return ColumnTransformer(
+            transformers=transformers,
+            remainder="drop"
+        )
+
     def set_task_type(self, task_type):
         """Validates and stores the ML task type."""
 
@@ -325,26 +394,38 @@ class ModelTrainer:
 
         model_parameters = self.DEFAULT_MODEL_PARAMETERS.get(model_name, {}).copy()
 
-        if parameters is not None:
-            parameters.update(parameters)
-
-        model = model_class(**parameters)
+        # Caller parameters override Atlas defaults
+        model_parameters.update(parameters)
 
         try:
-            model = model_class(**parameters)
+            model = model_class(
+                **model_parameters
+            )
         except TypeError as error:
             raise ValueError(
                 f"Invalid parameters for model '{model_name}': {error}"
             ) from error
 
-        # Adding scaling automatically when the model needs it.
-        if model_name in self.SCALE_SENSITIVE_MODELS:
-            model = Pipeline([
-                ("scaler", StandardScaler()),
-                ("model", model)
-            ])
-
         return model
+
+    def build_model_pipeline(self, model_name, parameters=None):
+        """Builds the complete preprocessing and model pipeline."""
+
+        preprocessor = self.build_preprocessor(model_name)
+
+        model = self.initialize_model(
+            model_name,
+            parameters=parameters
+        )
+
+        pipeline = Pipeline(
+            steps=[
+                ("preprocessor", preprocessor),
+                ("model", model)
+            ]
+        )
+
+        return pipeline
 
     def train_model(self, model_name, parameters=None):
         """Initialized, trains, and stores one ML model."""
@@ -355,7 +436,7 @@ class ModelTrainer:
             )
 
         # Create the model using the registry (model_locked)
-        model = self.initialize_model(model_name, parameters=parameters)
+        model = self.build_model_pipeline(model_name, parameters=parameters)
 
         try:
             model.fit(self.X_train, self.y_train)
@@ -379,3 +460,4 @@ class ModelTrainer:
         }
 
         return model
+
