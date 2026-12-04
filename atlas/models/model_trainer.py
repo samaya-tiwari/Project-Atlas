@@ -461,3 +461,83 @@ class ModelTrainer:
 
         return model
 
+    def train_models(self, model_names, parameters=None):
+        """
+        Trains multiple ML models.
+
+        - Parameters:
+        
+        model_names : list
+            Names of supported models to train
+
+        parameters : dict, optional
+            Per-model parameter dictionaries.
+
+            Example:
+            {
+                "logistic_regression": {
+                "max_iter": 2000
+                },
+                "random_forest": {
+                "n_estimators": 200,
+                "random_state": 42
+                }
+            }
+
+        - Return:
+
+        dict
+            dictionary that contains the trained models
+        """
+
+        if self.X_train is None or self.y_train is None:
+            raise ValueError(
+                "Training has not been done yet. Call split_data() before calling trained models."
+            )
+
+        if not isinstance(model_names, list):
+            raise TypeError(
+                "model_names must be provided as a list."
+            )
+
+        if not model_names:
+            raise ValueError(
+                "model_names cannot be empty."
+            )
+
+        for model_name in model_names:
+            if not isinstance(model_name, str):
+                raise TypeError(
+                    "Every model name must be a string."
+                )
+
+        if len(model_names) != len(set(model_names)):
+            raise ValueError(
+                "model_names cannot be duplicates."
+            )
+
+        if parameters is None:
+            parameters = {}
+
+        if not isinstance(parameters, dict):
+            raise TypeError(
+                "parameters must be provided as a dictionary."
+            )
+
+        trained_models = {}
+
+        for model_name in model_names:
+            model_parameters = parameters.get(
+                model_name, {}
+            )
+
+            if not isinstance(model_parameters, dict):
+                raise TypeError(
+                    f"Parameters for '{model_name}' must be provided as a dictionary."
+                )
+
+            model = self.train_model(model_name, parameters=model_parameters)
+
+            trained_models[model_name] = model
+
+        return trained_models
