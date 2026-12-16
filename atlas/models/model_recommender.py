@@ -3,14 +3,24 @@ import pandas as pd
 class ModelRecommender:
     """Analyzes a dataset and suggests suitable ML models."""
 
-    def __init__(self, dataset, target=None):
-        self.dataset = dataset.copy()
+    def __init__(self, dataset, target=None, problem_type_override=None):
+        self.dataset = dataset.copy() if dataset is not None else None
         self.target = None
+        self.problem_type_override = None
 
         if target is not None:
             self.set_target(target)
+            if problem_type_override is not None:
+                self.set_problem_type(problem_type_override)
+        elif problem_type_override is not None:
+            valid_types = {None, "classification", "regression"}
+            if problem_type_override not in valid_types:
+                raise ValueError(
+                    f"Invalid task_type '{problem_type_override}'. Must be 'classification' or 'regression'."
+                )
+            self.problem_type_override = problem_type_override
 
-    def detect_problem_type(self):
+    def detect_problem_type(self, task_type=None):
 
         if self.dataset is None or self.dataset.empty:
             return {}
@@ -18,7 +28,7 @@ class ModelRecommender:
         if self.target is None:
             raise ValueError(
                 "No target column has been selected. "
-                "Provide a target or self_target() first."
+                "Provide a target or call set_target() first."
             )
 
         # check if the target column exists
@@ -26,9 +36,13 @@ class ModelRecommender:
             raise ValueError(f"Target column '{self.target}' doesn't exist in the dataset.")
 
         target_data = self.dataset[self.target]
+        clean_target = target_data.dropna()
+
+        if clean_target.empty:
+            raise ValueError(f"Target column '{self.target}' contains no usable values.")
 
         # count unique target_data values
-        unique_count = target_data.nunique()
+        unique_count = clean_target.nunique()
 
         # validate unique_count of target
         if unique_count <= 1:
@@ -36,8 +50,34 @@ class ModelRecommender:
                 f"Target column '{self.target}' must contain at least two unique values."
             )
 
+        valid_types = {None, "classification", "regression"}
+        if task_type not in valid_types:
+            raise ValueError(
+                f"Invalid task_type '{task_type}'. Must be 'classification' or 'regression'."
+            )
+
+        effective_override = task_type if task_type is not None else self.problem_type_override
+
+        if effective_override == "regression":
+            if not pd.api.types.is_numeric_dtype(target_data) or pd.api.types.is_bool_dtype(target_data):
+                raise ValueError(f"Cannot override non-numeric target '{self.target}' to regression.")
+            return {
+                "task_type": "regression",
+                "subtype": None,
+                "target": self.target,
+                "num_classes": None
+            }
+        elif effective_override == "classification":
+            subtype = "binary" if unique_count == 2 else "multiclass"
+            return {
+                "task_type": "classification",
+                "subtype": subtype,
+                "target": self.target,
+                "num_classes": unique_count
+            }
+
         # check what dtype target is numeric
-        if not pd.api.types.is_numeric_dtype(target_data):
+        if not pd.api.types.is_numeric_dtype(target_data) or pd.api.types.is_bool_dtype(target_data):
             if unique_count == 2:
                 return {
                     "task_type": "classification",
@@ -86,8 +126,15 @@ class ModelRecommender:
                 "num_classes": None
             }
 
-    def recommend_models(self):
-        problem_info = self.detect_problem_type()
+    def recommend_models(self, task_type=None):
+        problem_info = self.detect_problem_type(task_type=task_type)
+        if not problem_info:
+            return {
+                "task_type": None,
+                "subtype": None,
+                "target": self.target,
+                "recommended_models": []
+            }
         dataset_info = self.analyze_dataset()
 
         task_type = problem_info["task_type"]
@@ -399,11 +446,17 @@ class ModelRecommender:
     def analyze_dataset(self):
         """This analyzes the dataset and returns useful characteristics."""
 
+        if self.dataset is None or self.dataset.empty:
+            raise ValueError("Dataset is empty or None. Please provide a valid dataset.")
+
         if self.target is None:
             raise ValueError(
                 "No target column has been selected. "
                 "Provide a target or call set_target() first."
             )
+
+        if self.target not in self.dataset.columns:
+            raise ValueError(f"Target column '{self.target}' doesn't exist in the dataset.")
 
         # drop the target column from the dataset to analyze
         features = self.dataset.drop(columns=[self.target])
@@ -452,6 +505,9 @@ class ModelRecommender:
     def set_target(self, target):
         """Validates and sets the target column."""
 
+        if self.dataset is None or self.dataset.empty:
+            raise ValueError("Dataset is empty or None. Please provide a valid dataset.")
+
         if not isinstance(target, str):
             raise TypeError("Target must be a column name as a string.")
 
@@ -461,8 +517,14 @@ class ModelRecommender:
             )
 
         target_data = self.dataset[target]
+        clean_target = target_data.dropna()
 
-        unique_count = target_data.nunique()
+        if clean_target.empty:
+            raise ValueError(
+                f"Target column '{target}' contains no usable values."
+            )
+
+        unique_count = clean_target.nunique()
 
         if unique_count <= 1:
             raise ValueError(
@@ -470,8 +532,16 @@ class ModelRecommender:
             )
 
         self.target = target
-
+        self.problem_type_override = None
         return {
             "target": self.target,
             "unique_count": unique_count
         }
+
+    def set_problem_type(self, task_type):
+        """Sets a manual override for the problem type ('classification', 'regression', or None)."""
+        valid_types = {None, "classification", "regression"}
+        if task_type not in valid_types:
+            raise ValueError(f"Invalid task_type '{task_type}'. Must be 'classification' or 'regression'.")
+        self.problem_type_override = task_type
+        return self.detect_problem_type()
